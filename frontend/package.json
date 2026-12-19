@@ -3,8 +3,8 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "start": "webpack serve",
-    "build": "webpack --mode production"
+    "start": "node ./node_modules/webpack/bin/webpack.js serve",
+    "build": "node ./node_modules/webpack/bin/webpack.js --mode production"
   },
   "dependencies": {
     "react": "18.3.1",
