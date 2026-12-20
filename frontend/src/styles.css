@@ -1441,6 +1441,30 @@ button {
   font-weight: 700;
 }
 
+.online-order-discount {
+  align-items: center;
+  color: #4f7650;
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+  margin-bottom: 3px;
+}
+
+.online-order-discount del {
+  color: #8a7b70;
+  font-size: 10px;
+  font-weight: 400;
+}
+
+.online-order-discount span {
+  font-size: 9px;
+}
+
+.online-order-savings th,
+.online-order-savings td {
+  color: #4f7650 !important;
+}
+
 .order-cooking-button,
 .order-picked-up-status {
   display: inline-flex;
@@ -1640,6 +1664,29 @@ button {
 
 .payment-method-options input {
   accent-color: var(--coffee);
+}
+
+.settlement-split-amount {
+  display: grid;
+  gap: 7px;
+  margin: 0 0 18px;
+  color: #594b41;
+  font-size: 12px;
+}
+
+.settlement-split-amount input {
+  width: 100%;
+  min-height: 40px;
+  padding: 0 11px;
+  color: var(--ink);
+  background: #fff;
+  border: 1px solid #e8e0d8;
+  border-radius: 7px;
+}
+
+.settlement-split-amount span {
+  color: #8a7b70;
+  font-size: 11px;
 }
 
 .orders-empty {

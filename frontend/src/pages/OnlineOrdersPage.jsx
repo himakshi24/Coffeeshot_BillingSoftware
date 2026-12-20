@@ -89,7 +89,36 @@ const formatStatus = (status) => (
   status ? status.charAt(0).toUpperCase() + status.slice(1) : 'Placed'
 );
 
+const getItemPriceDetails = (item) => {
+  const price = Number(item.price);
+  const quantity = Number(item.quantity);
+  const originalPrice = Number(item.originalPrice);
+  const discountPercent = Number(item.discountPercent);
+  const hasDiscount = Number.isFinite(originalPrice)
+    && Number.isFinite(price)
+    && Number.isFinite(quantity)
+    && quantity > 0
+    && originalPrice > price
+    && discountPercent >= 1
+    && discountPercent <= 100;
+
+  return {
+    amount: (Number.isFinite(price) ? price : 0) * (Number.isFinite(quantity) ? quantity : 0),
+    originalAmount: hasDiscount ? originalPrice * quantity : 0,
+    discountPercent,
+    hasDiscount,
+  };
+};
+
 function OnlineOrderCard({ order, onViewCart, reserving, disabled, added }) {
+  const orderItems = Array.isArray(order.items) ? order.items : [];
+  const orderSavings = orderItems.reduce((total, item) => {
+    const priceDetails = getItemPriceDetails(item);
+    return total + (priceDetails.hasDiscount
+      ? priceDetails.originalAmount - priceDetails.amount
+      : 0);
+  }, 0);
+
   return (
     <article className="order-card">
       <header className="order-card-header">
@@ -120,15 +149,32 @@ function OnlineOrderCard({ order, onViewCart, reserving, disabled, added }) {
             </tr>
           </thead>
           <tbody>
-            {(order.items || []).map((item) => (
-              <tr key={item.itemId || item.name}>
-                <td>{item.quantity}</td>
-                <td>{item.name}</td>
-                <td>₹{(Number(item.price) * Number(item.quantity)).toFixed(2)}</td>
-              </tr>
-            ))}
+            {orderItems.map((item) => {
+              const priceDetails = getItemPriceDetails(item);
+              return (
+                <tr key={item.itemId || item.name}>
+                  <td>{item.quantity}</td>
+                  <td>{item.name}</td>
+                  <td>
+                    {priceDetails.hasDiscount && (
+                      <div className="online-order-discount">
+                        <del>₹{priceDetails.originalAmount.toFixed(2)}</del>
+                        <span>{priceDetails.discountPercent}% OFF</span>
+                      </div>
+                    )}
+                    <strong>₹{priceDetails.amount.toFixed(2)}</strong>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
           <tfoot>
+            {orderSavings > 0 && (
+              <tr className="online-order-savings">
+                <th colSpan="2" scope="row">Offer savings</th>
+                <td>-₹{orderSavings.toFixed(2)}</td>
+              </tr>
+            )}
             <tr>
               <th colSpan="2" scope="row">Order total</th>
               <td>₹{Number(order.totalAmount || 0).toFixed(2)}</td>
