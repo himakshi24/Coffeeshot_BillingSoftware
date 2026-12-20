@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   API_URL,
   fetchStoreData,
@@ -25,9 +25,12 @@ function EndOfDayPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const refreshInProgress = useRef(false);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
+  const loadData = useCallback(async (silent = false) => {
+    if (refreshInProgress.current) return;
+    refreshInProgress.current = true;
+    if (!silent) setLoading(true);
     setError('');
     try {
       const data = await fetchStoreData();
@@ -36,11 +39,25 @@ function EndOfDayPage() {
       console.error('Could not load end-of-day data:', loadError);
       setError(loadError.message);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
+      refreshInProgress.current = false;
     }
   }, []);
 
-  useEffect(() => { loadData(); }, [loadData]);
+  useEffect(() => {
+    loadData();
+    const refreshTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') loadData(true);
+    }, 30000);
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') loadData(true);
+    };
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+    return () => {
+      window.clearInterval(refreshTimer);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+    };
+  }, [loadData]);
 
   useEffect(() => {
     let active = true;
@@ -92,6 +109,9 @@ function EndOfDayPage() {
   const expectedCash = (Number(openingBalance) || 0) + paymentTotals.cash - includedCashExpenses;
   const actual = Number(actualCash) || 0;
   const difference = actual - expectedCash;
+  const totalSales = useMemo(() => dayOrders.reduce((total, order) => (
+    total + (Number(order.totalAmount) || 0)
+  ), 0), [dayOrders]);
   const { categories } = useMemo(
     () => orderItemsByCategory(dayOrders, storeData.menuItems),
     [dayOrders, storeData.menuItems],
@@ -151,7 +171,7 @@ function EndOfDayPage() {
         <div>
           <p className="eyebrow">STORE OPERATIONS</p>
           <h1>End-of-day settlement</h1>
-          <p>All registers and online orders are included. Only paid orders count as sales.</p>
+          <p>All registers and online orders are included. Only paid orders count as sales; totals refresh automatically every 30 seconds.</p>
         </div>
         <div className="management-heading-actions">
           <label className="date-filter-control">Business date
@@ -185,10 +205,10 @@ function EndOfDayPage() {
               <label><span>Actual cash</span><input type="number" min="0" step="0.01" placeholder="Enter counted cash" value={actualCash} onChange={(event) => setActualCash(event.target.value)} /></label>
               <div><span>Difference</span><strong className={difference < 0 ? 'is-negative' : ''}>{money(difference)}</strong></div>
               <div><span>Paid orders</span><strong>{dayOrders.length}</strong></div>
-              <div><span>Total sales</span><strong>{money(paymentTotals.cash + paymentTotals.upi)}</strong></div>
+              <div><span>Total sales</span><strong>{money(totalSales)}</strong></div>
             </div>
             <div className="closing-action-row no-print">
-              <span>{closing ? `Last saved ${new Date(closing.closedAt).toLocaleString()}` : 'Closing has not been saved for this date.'}</span>
+              <span>{closing ? `Closing last saved ${new Date(closing.closedAt).toLocaleString()}` : 'Closing has not been saved for this date.'}</span>
               <button type="button" className="management-primary" disabled={saving} onClick={saveClosing}>
                 {saving ? 'Saving...' : 'End the day'}
               </button>

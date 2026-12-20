@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   fetchStoreData,
   getOrderSaleDate,
@@ -12,7 +12,6 @@ const reportTabs = [
   { id: 'sales', label: 'Sales' },
   { id: 'customers', label: 'Customers' },
   { id: 'operations', label: 'Operations' },
-  { id: 'tax', label: 'Tax and fiscal' },
   { id: 'reservations', label: 'Reservations' },
 ];
 
@@ -55,22 +54,44 @@ function ReportsPage() {
   const [tab, setTab] = useState('sales');
   const [period, setPeriod] = useState('week');
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
+  const [lastUpdated, setLastUpdated] = useState(null);
+  const refreshInProgress = useRef(false);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
+  const loadData = useCallback(async (silent = false) => {
+    if (refreshInProgress.current) return;
+    refreshInProgress.current = true;
+    if (silent) setRefreshing(true);
+    else setLoading(true);
     setError('');
     try {
       setData(await fetchStoreData({ allowMissingManagementRoutes: true }));
+      setLastUpdated(new Date());
     } catch (loadError) {
       console.error('Could not load reports:', loadError);
       setError(loadError.message);
     } finally {
-      setLoading(false);
+      if (silent) setRefreshing(false);
+      else setLoading(false);
+      refreshInProgress.current = false;
     }
   }, []);
 
-  useEffect(() => { loadData(); }, [loadData]);
+  useEffect(() => {
+    loadData();
+    const refreshTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') loadData(true);
+    }, 30000);
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') loadData(true);
+    };
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+    return () => {
+      window.clearInterval(refreshTimer);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+    };
+  }, [loadData]);
 
   const paidOrders = useMemo(() => getPaidOrders(data.orders), [data.orders]);
   const periodData = useMemo(() => {
@@ -242,16 +263,25 @@ function ReportsPage() {
             </>
           )}
 
-          {tab === 'tax' && (
-            <section className="management-card tax-unavailable">
-              <h2>Tax summary and fiscal report</h2>
-              <p>Unavailable: this POS has no configured tax rates or stored tax amounts. No tax values are estimated.</p>
-            </section>
-          )}
-
           {tab === 'reservations' && (
             <section className="management-card management-table-card">
-              <h2>Active reservations</h2>
+              <div className="management-section-heading">
+                <div>
+                  <h2>Active reservations</h2>
+                  <p>
+                    Updates automatically every 30 seconds.
+                    {lastUpdated && ` Last updated ${lastUpdated.toLocaleTimeString('en-IN')}.`}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="management-secondary"
+                  onClick={() => loadData(true)}
+                  disabled={refreshing}
+                >
+                  {refreshing ? 'Refreshing...' : 'Refresh'}
+                </button>
+              </div>
               {activeReservations.length === 0 ? <p className="management-empty">No active table reservations.</p> : (
                 <div className="management-table-scroll"><table className="management-table">
                   <thead><tr><th>Order</th><th>Table</th><th>Guests</th><th>Customer</th><th>Status</th></tr></thead>

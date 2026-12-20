@@ -1,5 +1,4 @@
 const navigationItems = [
-  { id: 'settings', label: 'Settings', icon: '⚙' },
   { id: 'reports', label: 'Reports', icon: '▤' },
   { id: 'expenses', label: 'Expenses', icon: '−' },
   { id: 'end-of-day', label: 'End of day', icon: '✓' },

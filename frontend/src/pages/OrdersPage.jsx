@@ -10,12 +10,17 @@ const tabs = [
   { id: 'held', label: 'Hold Orders' },
 ];
 
-const readApiResult = async (response, routeNotFoundMessage) => {
-  const result = await response.json();
-  if (!response.ok || !result.success) {
-    if (response.status === 404 && result.message === 'Route not found.' && routeNotFoundMessage) {
+const readApiResult = async (response, routeNotFoundMessage, onRouteNotFound) => {
+  let result = await response.json();
+  if (response.status === 404 && result.message === 'Route not found.') {
+    if (onRouteNotFound) {
+      response = await onRouteNotFound();
+      result = await response.json();
+    } else if (routeNotFoundMessage) {
       throw new Error(routeNotFoundMessage);
     }
+  }
+  if (!response.ok || !result.success) {
     throw new Error(result.message || 'Could not complete the order request.');
   }
   return result;
@@ -61,7 +66,7 @@ function PastOrderCard({ order, onChangePayment }) {
         <p><span>Total Amount:</span><strong>₹{Number(order.totalAmount).toFixed(2)}</strong></p>
       </div>
       <button className="past-order-payment-button" type="button" onClick={onChangePayment}>
-        {formatPaymentSummary(order)}
+        {order.paymentStatus === 'paid' ? formatPaymentSummary(order) : 'Record payment'}
       </button>
     </article>
   );
@@ -96,6 +101,8 @@ function OrdersPage({ onResumeHeldOrder, initialTab = 'active' }) {
   const [dateValue, setDateValue] = useState('');
   const [appliedDate, setAppliedDate] = useState('');
   const [paymentMethodChoice, setPaymentMethodChoice] = useState('cash');
+  const [settlementMethod, setSettlementMethod] = useState('cash');
+  const [splitCashAmount, setSplitCashAmount] = useState('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -153,12 +160,12 @@ function OrdersPage({ onResumeHeldOrder, initialTab = 'active' }) {
     });
   }, [activeTab, appliedDate, appliedSearch, orders]);
 
-  const runOrderAction = async (url, options, onSuccess, shouldReload = true) => {
+  const runOrderAction = async (url, options, onSuccess, shouldReload = true, onRouteNotFound) => {
     setBusy(true);
     setError('');
     try {
       const response = await fetch(`${API_URL}${url}`, options);
-      const result = await readApiResult(response);
+      const result = await readApiResult(response, undefined, onRouteNotFound);
       onSuccess(result.data);
       setModal(null);
       if (shouldReload) await loadOrders();
@@ -179,6 +186,83 @@ function OrdersPage({ onResumeHeldOrder, initialTab = 'active' }) {
     },
     () => {}
   );
+
+  const openSettlement = (order) => {
+    setError('');
+    setSettlementMethod('cash');
+    setSplitCashAmount('');
+    setModal({ type: 'settle-order', order });
+  };
+
+  const settleOrder = () => {
+    const order = modal?.order;
+    if (!order) return;
+
+    let paymentSplits = [];
+    if (settlementMethod === 'split') {
+      const totalCents = Math.round(Number(order.totalAmount) * 100);
+      const cashAmount = Number(splitCashAmount);
+      const cashCents = Math.round(cashAmount * 100);
+      const upiCents = totalCents - cashCents;
+      if (
+        !Number.isFinite(totalCents)
+        || totalCents <= 0
+        || splitCashAmount === ''
+        || !Number.isFinite(cashAmount)
+        || cashCents <= 0
+        || upiCents <= 0
+        || Math.abs(cashAmount * 100 - cashCents) > 1e-8
+      ) {
+        setError('Enter a cash amount with up to two decimals, leaving a positive UPI balance.');
+        return;
+      }
+      paymentSplits = [
+        { paymentMethod: 'cash', amount: cashCents / 100 },
+        { paymentMethod: 'upi', amount: upiCents / 100 },
+      ];
+    }
+
+    const settlementPayload = {
+      status: 'completed',
+      paymentStatus: 'paid',
+      paymentMethod: settlementMethod,
+      paymentSplits,
+    };
+    const adminToken = window.localStorage.getItem('token');
+    const updateWithAdminRoute = () => {
+      if (!adminToken) {
+        throw new Error('The payment route is not deployed and your admin session is missing. Sign in again, then retry.');
+      }
+      return fetch(`${API_URL}/orders/${encodeURIComponent(order._id)}`, {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${adminToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(settlementPayload),
+      });
+    };
+
+    runOrderAction(
+      `/orders/pos/${encodeURIComponent(order._id)}/settle`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          registerId,
+          paymentMethod: settlementMethod,
+          paymentSplits,
+        }),
+      },
+      (settledOrder) => {
+        setOrders((currentOrders) => currentOrders.map((currentOrder) => (
+          currentOrder._id === settledOrder._id ? settledOrder : currentOrder
+        )));
+      },
+      true,
+      updateWithAdminRoute
+    );
+  };
 
   const updatePaymentMethod = (order) => runOrderAction(
     `/orders/pos/${encodeURIComponent(order._id)}/payment-method`,
@@ -306,6 +390,10 @@ function OrdersPage({ onResumeHeldOrder, initialTab = 'active' }) {
                 key={order._id}
                 order={order}
                 onChangePayment={() => {
+                  if (order.paymentStatus !== 'paid') {
+                    openSettlement(order);
+                    return;
+                  }
                   setPaymentMethodChoice(order.paymentMethod === 'upi' ? 'upi' : 'cash');
                   setModal({ type: 'payment-method', order });
                 }}
@@ -429,7 +517,68 @@ function OrdersPage({ onResumeHeldOrder, initialTab = 'active' }) {
           <button className="order-modal-backdrop" type="button" aria-label="Close dialog" onClick={() => setModal(null)} />
           <section className="order-modal" role="dialog" aria-modal="true">
             {error && <p className="orders-error" role="alert">{error}</p>}
-            {modal.type === 'payment-method' ? (
+            {modal.type === 'settle-order' ? (
+              <>
+                <header className="order-modal-heading">
+                  <h2>Record payment</h2>
+                  <button type="button" aria-label="Close" onClick={() => setModal(null)}>×</button>
+                </header>
+                <p>
+                  Record the payment for ₹{Number(modal.order.totalAmount).toFixed(2)}
+                  {modal.order.status === 'completed'
+                    ? ' so it is included in sales.'
+                    : ' and mark this order picked up.'}
+                </p>
+                <div className="payment-method-options">
+                  {[
+                    { value: 'cash', label: 'Cash' },
+                    { value: 'upi', label: 'UPI' },
+                    { value: 'split', label: 'Split' },
+                  ].map(({ value, label }) => (
+                    <label key={value}>
+                      <input
+                        type="radio"
+                        name="settlement-payment-method"
+                        value={value}
+                        checked={settlementMethod === value}
+                        onChange={() => {
+                          setSettlementMethod(value);
+                          setError('');
+                        }}
+                      />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+                {settlementMethod === 'split' && (
+                  <label className="settlement-split-amount">
+                    Cash amount
+                    <input
+                      type="number"
+                      min="0.01"
+                      max={Math.max(0, Number(modal.order.totalAmount) - 0.01)}
+                      step="0.01"
+                      value={splitCashAmount}
+                      onChange={(event) => setSplitCashAmount(event.target.value)}
+                    />
+                    <span>
+                      UPI balance: ₹{Math.max(
+                        0,
+                        Number(modal.order.totalAmount) - (Number(splitCashAmount) || 0)
+                      ).toFixed(2)}
+                    </span>
+                  </label>
+                )}
+                <div className="order-modal-actions">
+                  <button className="is-secondary" type="button" onClick={() => setModal(null)} disabled={busy}>
+                    Cancel
+                  </button>
+                  <button type="button" onClick={settleOrder} disabled={busy}>
+                    {busy ? 'Recording...' : 'Confirm payment'}
+                  </button>
+                </div>
+              </>
+            ) : modal.type === 'payment-method' ? (
               <>
                 <header className="order-modal-heading">
                   <h2>Change Payment Method</h2>
@@ -475,8 +624,16 @@ function OrdersPage({ onResumeHeldOrder, initialTab = 'active' }) {
                   <button type="button" onClick={() => updateStatus(modal.order, 'ready')} disabled={busy}>
                     Ready to Pick-Up
                   </button>
-                  <button type="button" onClick={() => updateStatus(modal.order, 'completed')} disabled={busy}>
-                    Picked-Up
+                  <button
+                    type="button"
+                    onClick={() => (
+                      modal.order.paymentStatus === 'paid'
+                        ? updateStatus(modal.order, 'completed')
+                        : openSettlement(modal.order)
+                    )}
+                    disabled={busy}
+                  >
+                    {modal.order.paymentStatus === 'paid' ? 'Picked-Up' : 'Settle & Picked-Up'}
                   </button>
                 </div>
               </>
